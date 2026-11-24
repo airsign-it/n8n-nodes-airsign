@@ -1,0 +1,14 @@
+{
+	"node": "n8n-nodes-airsign.airSign",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Productivity", "Sales"],
+	"resources": {
+		"credentialDocumentation": [
+			{ "url": "https://airsign.com.au/api-docs/authentication" }
+		],
+		"primaryDocumentation": [
+			{ "url": "https://airsign.com.au/integrations/n8n" }
+		]
+	}
+}

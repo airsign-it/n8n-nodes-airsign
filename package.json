@@ -1,0 +1,61 @@
+{
+	"name": "n8n-nodes-airsign",
+	"version": "0.1.0",
+	"description": "n8n nodes for AirSign, the Australian e-signature platform: send documents for signing from a template or a PDF, track sessions, download signed PDFs and trigger workflows on signing events.",
+	"license": "MIT",
+	"homepage": "https://airsign.com.au/integrations/n8n",
+	"keywords": [
+		"n8n-community-node-package",
+		"airsign",
+		"e-signature",
+		"esignature",
+		"electronic signature",
+		"document signing"
+	],
+	"author": {
+		"name": "AirSign",
+		"email": "info@airsign.com.au"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/airsign-it/n8n-nodes-airsign.git"
+	},
+	"bugs": {
+		"url": "https://github.com/airsign-it/n8n-nodes-airsign/issues"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"build:watch": "tsc --watch",
+		"dev": "n8n-node dev",
+		"lint": "n8n-node lint",
+		"lint:fix": "n8n-node lint --fix",
+		"test": "npm run build && node --test test/*.test.js",
+		"scan": "npx -y @n8n/scan-community-package .",
+		"release": "npx -y -p release-it@^21.1.2 n8n-node release",
+		"prepublishOnly": "n8n-node prerelease"
+	},
+	"files": [
+		"dist"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": true,
+		"credentials": [
+			"dist/credentials/AirSignClientCredentialsOAuth2Api.credentials.js",
+			"dist/credentials/AirSignOAuth2Api.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/AirSign/AirSign.node.js",
+			"dist/nodes/AirSignTrigger/AirSignTrigger.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "0.57.4",
+		"eslint": "9.39.5",
+		"prettier": "3.10.1",
+		"typescript": "5.9.3"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	}
+}
