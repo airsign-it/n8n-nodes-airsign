@@ -54,10 +54,6 @@ AIRSIGN_CLIENT_ID=... AIRSIGN_CLIENT_SECRET=... node --test test/live.test.js   
 
 The live test refuses to run unless the API client belongs to the demo org "AirSign Directory Review (demo)". It creates a draft (never sent), archives it again, and subscribes/unsubscribes a test webhook.
 
-## Publishing (not done yet)
-
-n8n requires community nodes to be published from GitHub Actions with npm provenance (`.github/workflows/publish.yml`), then submitted for verification at creators.n8n.io. Both are separate, later steps.
-
 ## Resources
 
 - [AirSign API docs](https://airsign.com.au/api-docs/overview)
