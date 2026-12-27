@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-airsign",
-	"version": "0.1.0",
+	"version": "1.0.0",
 	"description": "n8n nodes for AirSign, the Australian e-signature platform: send documents for signing from a template or a PDF, track sessions, download signed PDFs and trigger workflows on signing events.",
 	"license": "MIT",
 	"homepage": "https://airsign.com.au/integrations/n8n",

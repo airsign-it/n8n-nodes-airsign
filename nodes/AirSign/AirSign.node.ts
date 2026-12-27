@@ -121,7 +121,7 @@ export class AirSign implements INodeType {
 						name: 'Download Signed PDF',
 						value: 'downloadSignedPdf',
 						description: 'Download the signed documents of a completed session',
-						action: 'Download the signed pd fs of a session',
+						action: 'Download the signed documents of a session',
 					},
 					{
 						name: 'Get',
@@ -227,6 +227,7 @@ export class AirSign implements INodeType {
 					},
 				],
 				default: 'auto',
+				required: true,
 				displayOptions: { show: { resource: ['session'], operation: ['createFromPdf'] } },
 			},
 			{
@@ -243,26 +244,35 @@ export class AirSign implements INodeType {
 
 			// ---------- Shared by both create operations ----------
 			{
-				displayName: 'Session Name',
-				name: 'sessionName',
-				type: 'string',
-				default: '',
-				description:
-					'Name shown in AirSign and in the signing emails. Defaults to the template or file name.',
-				displayOptions: {
-					show: { resource: ['session'], operation: ['sendFromTemplate', 'createFromPdf'] },
-				},
-			},
-			{
 				displayName: 'Send Immediately',
 				name: 'sendImmediately',
 				type: 'boolean',
 				default: true,
+				required: true,
 				description:
 					'Whether to email the signing invitations now. Turn off to create a draft you can review in AirSign (the output has its draftUrl).',
 				displayOptions: {
 					show: { resource: ['session'], operation: ['sendFromTemplate', 'createFromPdf'] },
 				},
+			},
+
+			{
+				displayName: 'Additional Options',
+				name: 'additionalOptions',
+				type: 'collection',
+				placeholder: 'Add option',
+				default: {},
+				displayOptions: { show: { resource: ['session'], operation: ['sendFromTemplate', 'createFromPdf'] } },
+				options: [
+					{
+						displayName: 'Session Name',
+						name: 'sessionName',
+						type: 'string',
+						default: '',
+						description:
+							'Name shown in AirSign and in the signing emails. Defaults to the template or file name.',
+					},
+				],
 			},
 
 			// ---------- Session: Get / Download ----------
@@ -277,35 +287,31 @@ export class AirSign implements INodeType {
 				},
 			},
 			{
-				displayName: 'Put Output File in Field',
-				name: 'outputBinaryPropertyName',
-				type: 'string',
-				default: 'data',
-				hint: 'Each signed PDF is returned as its own item with the file in this binary field',
+				displayName: 'Additional Options',
+				name: 'additionalOptions',
+				type: 'collection',
+				placeholder: 'Add option',
+				default: {},
 				displayOptions: { show: { resource: ['session'], operation: ['downloadSignedPdf'] } },
-			},
-			{
-				displayName: 'Include Certificate of Completion',
-				name: 'includeCertificate',
-				type: 'boolean',
-				default: false,
-				description: 'Whether to also return the certificate of completion as an extra item',
-				displayOptions: { show: { resource: ['session'], operation: ['downloadSignedPdf'] } },
+				options: [
+					{
+						displayName: 'Include Certificate of Completion',
+						name: 'includeCertificate',
+						type: 'boolean',
+						default: false,
+						description: 'Whether to also return the certificate of completion as an extra item',
+					},
+					{
+						displayName: 'Put Output File in Field',
+						name: 'outputBinaryPropertyName',
+						type: 'string',
+						default: 'data',
+						hint: 'Each signed PDF is returned as its own item with the file in this binary field',
+					},
+				],
 			},
 
 			// ---------- Template: Get Many ----------
-			{
-				displayName: 'Status',
-				name: 'templateStatus',
-				type: 'options',
-				options: [
-					{ name: 'Active', value: 'active' },
-					{ name: 'Draft', value: 'draft' },
-					{ name: 'Archived', value: 'archived' },
-				],
-				default: 'active',
-				displayOptions: { show: { resource: ['template'], operation: ['getAll'] } },
-			},
 			{
 				displayName: 'Limit',
 				name: 'limit',
@@ -314,6 +320,28 @@ export class AirSign implements INodeType {
 				default: 50,
 				description: 'Max number of results to return',
 				displayOptions: { show: { resource: ['template'], operation: ['getAll'] } },
+			},
+			{
+				displayName: 'Additional Options',
+				name: 'additionalOptions',
+				type: 'collection',
+				placeholder: 'Add option',
+				default: {},
+				displayOptions: { show: { resource: ['template'], operation: ['getAll'] } },
+				options: [
+					{
+						displayName: 'Status',
+						name: 'templateStatus',
+						type: 'options',
+						options: [
+							{ name: 'Active', value: 'active' },
+							{ name: 'Archived', value: 'archived' },
+							{ name: 'Draft', value: 'draft' },
+						],
+						default: 'active',
+						description: 'Which templates to list',
+					},
+				],
 			},
 		],
 	};
@@ -330,10 +358,17 @@ export class AirSign implements INodeType {
 			try {
 				const resource = this.getNodeParameter('resource', i) as string;
 				const operation = this.getNodeParameter('operation', i) as string;
+				const options = this.getNodeParameter('additionalOptions', i, {}) as {
+					sessionName?: string;
+					outputBinaryPropertyName?: string;
+					includeCertificate?: boolean;
+					templateStatus?: string;
+				};
+				const sessionName = (options.sessionName ?? '').trim();
 
 				if (resource === 'template' && operation === 'getAll') {
 					const response = await airsignApiRequest.call(this, 'GET', '/api/v1/Templates', undefined, {
-						status: this.getNodeParameter('templateStatus', i) as string,
+						status: options.templateStatus || 'active',
 						limit: this.getNodeParameter('limit', i) as number,
 					});
 					for (const t of (response?.templates ?? []) as IDataObject[]) {
@@ -353,8 +388,7 @@ export class AirSign implements INodeType {
 						templateId: this.getNodeParameter('templateId', i) as string,
 						sendImmediately: this.getNodeParameter('sendImmediately', i) as boolean,
 					};
-					const name = (this.getNodeParameter('sessionName', i, '') as string).trim();
-					if (name) body.name = name;
+					if (sessionName) body.name = sessionName;
 					const recipients = recipientsFrom(this.getNodeParameter('recipients', i, {}) as IDataObject);
 					if (recipients.length) body.recipients = recipients;
 					const variables = variablesFrom(this.getNodeParameter('variables', i, {}) as IDataObject);
@@ -382,8 +416,7 @@ export class AirSign implements INodeType {
 						fileName,
 						data: buffer.toString('base64'),
 					});
-					const name =
-						(this.getNodeParameter('sessionName', i, '') as string).trim() || fileName.replace(/\.pdf$/i, '');
+					const name = sessionName || fileName.replace(/\.pdf$/i, '');
 					let body: IDataObject;
 					try {
 						body = pdfSessionBody({
@@ -411,7 +444,7 @@ export class AirSign implements INodeType {
 				}
 
 				if (operation === 'downloadSignedPdf') {
-					const field = (this.getNodeParameter('outputBinaryPropertyName', i, 'data') as string) || 'data';
+					const field = options.outputBinaryPropertyName || 'data';
 					const response = await airsignApiRequest.call(
 						this,
 						'GET',
@@ -439,7 +472,7 @@ export class AirSign implements INodeType {
 							pairedItem: { item: i },
 						});
 					}
-					if (this.getNodeParameter('includeCertificate', i, false) as boolean) {
+					if (options.includeCertificate) {
 						let certificate: ArrayBuffer;
 						try {
 							certificate = (await this.helpers.httpRequestWithAuthentication.call(

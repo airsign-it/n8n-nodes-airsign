@@ -3,6 +3,9 @@
 // Run with `npm test` (builds first, then `node --test test/`).
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
+const { createHmac } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 
 const { AirSign } = require('../dist/nodes/AirSign/AirSign.node.js');
 const { AirSignTrigger } = require('../dist/nodes/AirSignTrigger/AirSignTrigger.node.js');
@@ -74,7 +77,7 @@ describe('AirSign node', () => {
 				resource: 'session',
 				operation: 'sendFromTemplate',
 				templateId: 'tpl-1',
-				sessionName: ' Offer - Jane ',
+				additionalOptions: { sessionName: ' Offer - Jane ' },
 				recipients: { recipient: [{ name: 'Jane Smith', email: 'jane@example.com', signingOrder: 0 }] },
 				variables: { variable: [{ key: 'start_date', value: '2027-01-04' }, { key: ' ', value: 'x' }] },
 				sendImmediately: true,
@@ -174,7 +177,7 @@ describe('AirSign node', () => {
 				recipients: { recipient: [{ name: 'A', email: 'a@example.com' }] },
 				signaturePlacement: 'auto',
 				sendImmediately: true,
-				sessionName: 'Lease',
+				additionalOptions: { sessionName: ' Lease ' },
 			},
 			binary: { fileName: 'lease.pdf', buffer: Buffer.from('%PDF') },
 			routes: {
@@ -229,8 +232,7 @@ describe('AirSign node', () => {
 				resource: 'session',
 				operation: 'downloadSignedPdf',
 				sessionId: 's-6',
-				outputBinaryPropertyName: 'pdf',
-				includeCertificate: true,
+				additionalOptions: { outputBinaryPropertyName: 'pdf', includeCertificate: true },
 				authentication: 'clientCredentials',
 			},
 			routes: {
@@ -262,10 +264,10 @@ describe('AirSign node', () => {
 
 	test('Template Get Many returns one item per template', async () => {
 		const ctx = makeContext({
-			params: { resource: 'template', operation: 'getAll', templateStatus: 'active', limit: 10 },
+			params: { resource: 'template', operation: 'getAll', additionalOptions: { templateStatus: 'draft' }, limit: 10 },
 			routes: {
 				'GET /api/v1/Templates': (o) => {
-					assert.deepEqual(o.qs, { status: 'active', limit: 10 });
+					assert.deepEqual(o.qs, { status: 'draft', limit: 10 });
 					return { templates: [{ templateId: 't1', name: 'NDA' }, { templateId: 't2', name: 'Lease' }] };
 				},
 			},
@@ -307,6 +309,7 @@ describe('AirSign node', () => {
 
 describe('AirSign Trigger', () => {
 	const trigger = new AirSignTrigger();
+	const SECRET = 'whsec_test';
 
 	function hookContext(routes) {
 		const ctx = makeContext({ params: { events: ['session.completed', 'session.declined'] }, routes });
@@ -321,15 +324,58 @@ describe('AirSign Trigger', () => {
 		return ctx;
 	}
 
-	test('activating subscribes the webhook URL with the chosen events; deactivating unsubscribes', async () => {
+	/** The header AirSign sends (libs/services/webhook.service.ts generateWebhookHeaders). */
+	function sign(raw, secret = SECRET, timestamp = Math.floor(Date.now() / 1000)) {
+		return `t=${timestamp},v1=${createHmac('sha256', secret).update(`${timestamp}.${raw}`).digest('hex')}`;
+	}
+
+	/** A delivery arriving at the webhook. `signature` null sends no header. */
+	function deliveryContext(body, { signature, secret = SECRET, raw = JSON.stringify(body), lazyBody = false } = {}) {
+		const ctx = hookContext({});
+		if (secret) ctx.staticData.webhookSecret = secret;
+		const request = {
+			rawBody: lazyBody ? undefined : Buffer.from(raw),
+			readRawBody: async () => {
+				request.rawBody = Buffer.from(raw);
+			},
+		};
+		const header = signature === undefined ? sign(raw) : signature;
+		ctx.response = {};
+		const response = {
+			status: (code) => ((ctx.response.status = code), response),
+			json: (value) => ((ctx.response.body = value), response),
+		};
+		Object.assign(ctx, {
+			getBodyData: () => body,
+			getHeaderData: () => (header === null ? {} : { 'x-airsign-signature': header }),
+			getRequestObject: () => request,
+			getResponseObject: () => response,
+		});
+		return ctx;
+	}
+
+	const delivery = {
+		id: 'evt_1',
+		type: 'session.completed',
+		apiVersion: '2024-01',
+		createdAt: '2026-11-17T10:00:00.000Z',
+		data: {
+			object: 'session',
+			id: 'sess-9',
+			organisationId: 'org-1',
+			attributes: { name: 'NDA – Zoë', status: 'completedAndGenerated' },
+		},
+	};
+
+	test('activating subscribes and keeps the signing secret; deactivating unsubscribes and forgets it', async () => {
 		const ctx = hookContext({
-			'POST /api/v1/Integration/n8n/Subscribe': { id: 'wh-1' },
+			'POST /api/v1/Integration/n8n/Subscribe': { id: 'wh-1', secret: SECRET },
 			'DELETE /api/v1/Integration/n8n/Unsubscribe/wh-1': '',
 		});
 		const m = trigger.webhookMethods.default;
 		assert.equal(await m.checkExists.call(ctx), false);
 		assert.equal(await m.create.call(ctx), true);
-		assert.equal(ctx.staticData.webhookId, 'wh-1');
+		assert.deepEqual(ctx.staticData, { webhookId: 'wh-1', webhookSecret: SECRET });
 		assert.equal(await m.checkExists.call(ctx), true);
 		const sub = ctx.calls[0];
 		assert.equal(sub.credentialType, 'airSignClientCredentialsOAuth2Api');
@@ -340,7 +386,30 @@ describe('AirSign Trigger', () => {
 		});
 		assert.equal(await m.delete.call(ctx), true);
 		assert.equal(ctx.calls[1].path, '/api/v1/Integration/n8n/Unsubscribe/wh-1');
-		assert.equal(ctx.staticData.webhookId, undefined);
+		assert.deepEqual(ctx.staticData, {});
+	});
+
+	test('a subscription made by 0.1.0 (no secret) is replaced', async () => {
+		const ctx = hookContext({
+			'POST /api/v1/Integration/n8n/Subscribe': { id: 'wh-2', secret: SECRET },
+			'DELETE /api/v1/Integration/n8n/Unsubscribe/wh-old': '',
+		});
+		ctx.staticData.webhookId = 'wh-old';
+		const m = trigger.webhookMethods.default;
+		assert.equal(await m.checkExists.call(ctx), false);
+		assert.equal(await m.create.call(ctx), true);
+		assert.deepEqual(ctx.calls.map((c) => c.method), ['DELETE', 'POST']);
+		assert.deepEqual(ctx.staticData, { webhookId: 'wh-2', webhookSecret: SECRET });
+	});
+
+	test('activating fails, and removes the webhook, when AirSign returns no secret', async () => {
+		const ctx = hookContext({
+			'POST /api/v1/Integration/n8n/Subscribe': { id: 'wh-3' },
+			'DELETE /api/v1/Integration/n8n/Unsubscribe/wh-3': '',
+		});
+		await assert.rejects(trigger.webhookMethods.default.create.call(ctx), /signing secret/);
+		assert.equal(ctx.calls[1].path, '/api/v1/Integration/n8n/Unsubscribe/wh-3');
+		assert.deepEqual(ctx.staticData, {});
 	});
 
 	test('deactivating still succeeds when AirSign already removed the webhook', async () => {
@@ -350,33 +419,71 @@ describe('AirSign Trigger', () => {
 		assert.ok(ctx.calls.some((c) => c.warn && /gone/.test(c.warn)));
 	});
 
-	test('a delivery is flattened into one item; other event types are ignored', async () => {
-		const delivery = {
-			id: 'evt_1',
-			type: 'session.completed',
-			apiVersion: '2024-01',
-			createdAt: '2026-11-17T10:00:00.000Z',
-			data: {
+	test('a signed delivery is flattened into one item; other event types are ignored', async () => {
+		for (const lazyBody of [false, true]) {
+			const res = await trigger.webhook.call(deliveryContext(delivery, { lazyBody }));
+			assert.deepEqual(res.workflowData[0][0].json, {
+				eventId: 'evt_1',
+				event: 'session.completed',
+				createdAt: '2026-11-17T10:00:00.000Z',
 				object: 'session',
-				id: 'sess-9',
+				sessionId: 'sess-9',
 				organisationId: 'org-1',
-				attributes: { name: 'NDA', status: 'completedAndGenerated' },
-			},
+				name: 'NDA – Zoë',
+				status: 'completedAndGenerated',
+			});
+		}
+		assert.deepEqual(await trigger.webhook.call(deliveryContext({ ...delivery, type: 'session.created' })), {});
+	});
+
+	test('unsigned, forged, altered and replayed deliveries get a 401 and never start the workflow', async () => {
+		const raw = JSON.stringify(delivery);
+		const now = Math.floor(Date.now() / 1000);
+		const refused = {
+			'no signature': { signature: null },
+			'wrong secret': { signature: sign(raw, 'whsec_other') },
+			'body changed after signing': { signature: sign(raw.replace('sess-9', 'sess-1')) },
+			'older than 5 minutes': { signature: sign(raw, SECRET, now - 301) },
+			'timestamp swapped': { signature: sign(raw, SECRET, now - 301).replace(/^t=\d+/, `t=${now}`) },
+			'dated in the future': { signature: sign(raw, SECRET, now + 330) },
+			'malformed header': { signature: 'v1=abc' },
+			'no stored secret': { secret: null },
+			'signed with an empty secret': { secret: null, signature: sign(raw, '') },
 		};
-		const ctx = hookContext({});
-		ctx.getBodyData = () => delivery;
-		const res = await trigger.webhook.call(ctx);
-		assert.deepEqual(res.workflowData[0][0].json, {
-			eventId: 'evt_1',
-			event: 'session.completed',
-			createdAt: '2026-11-17T10:00:00.000Z',
-			object: 'session',
-			sessionId: 'sess-9',
-			organisationId: 'org-1',
-			name: 'NDA',
-			status: 'completedAndGenerated',
-		});
-		ctx.getBodyData = () => ({ ...delivery, type: 'session.updated' });
-		assert.deepEqual(await trigger.webhook.call(ctx), {});
+		for (const [name, options] of Object.entries(refused)) {
+			const ctx = deliveryContext(delivery, options);
+			assert.deepEqual(await trigger.webhook.call(ctx), { noWebhookResponse: true }, name);
+			assert.equal(ctx.response.status, 401, name);
+		}
+	});
+});
+
+describe('README', () => {
+	test('example workflows only use nodes, operations and parameters that exist', () => {
+		const readme = readFileSync(join(__dirname, '..', 'README.md'), 'utf8');
+		const examples = [...readme.matchAll(/```json\r?\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
+		assert.equal(examples.length, 2);
+		const types = {
+			'n8n-nodes-airsign.airSign': new AirSign().description,
+			'n8n-nodes-airsign.airSignTrigger': new AirSignTrigger().description,
+		};
+		for (const { nodes, connections } of examples) {
+			const names = nodes.map((n) => n.name);
+			for (const [from, { main }] of Object.entries(connections)) {
+				assert.ok(names.includes(from));
+				for (const { node } of main.flat()) assert.ok(names.includes(node));
+			}
+			const ours = nodes.filter((n) => types[n.type]);
+			assert.ok(ours.length);
+			for (const n of ours) {
+				const { properties } = types[n.type];
+				for (const [key, value] of Object.entries(n.parameters)) {
+					const matches = properties.filter((p) => p.name === key);
+					assert.ok(matches.length, `${n.name}: ${key}`);
+					if (key === 'operation') assert.ok(matches.some((p) => p.options.some((o) => o.value === value)));
+					if (key === 'events') for (const e of value) assert.ok(matches[0].options.some((o) => o.value === e), e);
+				}
+			}
+		}
 	});
 });

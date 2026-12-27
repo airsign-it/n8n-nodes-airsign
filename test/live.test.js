@@ -88,7 +88,7 @@ live('AirSign n8n nodes, live (demo org only)', () => {
 
 	test('lists templates and creates a draft session from one', async () => {
 		const [templates] = await node.execute.call(
-			context({ resource: 'template', operation: 'getAll', templateStatus: 'active', limit: 50 }),
+			context({ resource: 'template', operation: 'getAll', limit: 50 }),
 		);
 		// The list's hasVariables is always false, so check each template's details for required variables.
 		let template;
@@ -102,7 +102,7 @@ live('AirSign n8n nodes, live (demo org only)', () => {
 				resource: 'session',
 				operation: 'sendFromTemplate',
 				templateId: template.templateId,
-				sessionName: 'n8n live test (draft)',
+				additionalOptions: { sessionName: 'n8n live test (draft)' },
 				sendImmediately: false,
 			}),
 		);
@@ -116,6 +116,7 @@ live('AirSign n8n nodes, live (demo org only)', () => {
 		const ctx = context({ events: ['session.completed'] });
 		assert.equal(await trigger.webhookMethods.default.create.call(ctx), true);
 		assert.ok(ctx.staticData.webhookId);
+		assert.match(ctx.staticData.webhookSecret, /^whsec_/);
 		assert.equal(await trigger.webhookMethods.default.delete.call(ctx), true);
 	});
 });

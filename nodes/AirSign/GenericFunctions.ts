@@ -1,3 +1,5 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
 import type {
 	IDataObject,
 	IExecuteFunctions,
@@ -39,7 +41,7 @@ export async function airsignApiRequest(
 	const options: IHttpRequestOptions = {
 		method,
 		url: `${AIRSIGN_API_BASE}${path}`,
-		headers: { Accept: 'application/json', 'User-Agent': 'AirSign-n8n/0.1' },
+		headers: { Accept: 'application/json', 'User-Agent': 'AirSign-n8n/1.0' },
 		json: true,
 	};
 	if (body !== undefined) options.body = body;
@@ -202,18 +204,38 @@ export function pdfSessionBody(params: {
 	};
 }
 
-/** The session events the trigger can subscribe to. */
+/** The session events AirSign sends to webhooks. */
 export const SESSION_EVENTS: INodePropertyOptions[] = [
 	{ name: 'Session Completed', value: 'session.completed', description: 'Every signer has finished' },
 	{ name: 'Session Created', value: 'session.created' },
 	{ name: 'Session Declined', value: 'session.declined', description: 'A signer declined to sign' },
 	{ name: 'Session Sent', value: 'session.email_sent', description: 'A signing invitation was emailed' },
-	{ name: 'Session Started', value: 'session.started' },
-	{ name: 'Session Updated', value: 'session.updated' },
-	{ name: 'Document Viewed', value: 'session.document_viewed' },
 	{ name: 'Recipient Completed', value: 'session.recipient_completed', description: 'One signer finished their part' },
 	{ name: 'Signature Applied', value: 'session.signature_applied' },
 ];
+
+/** How far a delivery's timestamp may be from this server's clock (retries are signed again when sent). */
+export const SIGNATURE_TOLERANCE_SECONDS = 5 * 60;
+
+/**
+ * Checks X-AirSign-Signature ("t=<unix seconds>,v1=<hex>"): v1 is the HMAC-SHA256 of
+ * "<t>.<raw body>" with the webhook's signing secret. Old timestamps are refused so a
+ * captured delivery can't be replayed later.
+ */
+export function isValidSignature(
+	header: unknown,
+	rawBody: Buffer | string | undefined,
+	secret: string | undefined,
+	nowSeconds = Math.floor(Date.now() / 1000),
+): boolean {
+	if (typeof header !== 'string' || rawBody === undefined || !secret) return false;
+	const match = /^t=(\d{1,12}),v1=([0-9a-f]{64})$/.exec(header.trim());
+	if (!match) return false;
+	const [, timestamp, signature] = match;
+	if (Math.abs(nowSeconds - Number(timestamp)) > SIGNATURE_TOLERANCE_SECONDS) return false;
+	const expected = createHmac('sha256', secret).update(`${timestamp}.`).update(rawBody).digest();
+	return timingSafeEqual(expected, Buffer.from(signature, 'hex'));
+}
 
 /** Flattens an AirSign webhook delivery into one item. */
 export function flattenEvent(body: IDataObject): IDataObject {

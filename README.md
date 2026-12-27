@@ -2,7 +2,7 @@
 
 n8n community nodes for [AirSign](https://airsign.com.au), the Australian e-signature platform.
 
-[Installation](#installation) · [Credentials](#credentials) · [Operations](#operations) · [Trigger](#trigger) · [Develop](#develop)
+[Installation](#installation) · [Credentials](#credentials) · [Operations](#operations) · [Trigger](#trigger) · [Example workflows](#example-workflows) · [Develop](#develop)
 
 ## Installation
 
@@ -36,7 +36,82 @@ The trigger only takes the Client ID and Secret credential: AirSign's n8n webhoo
 
 ## Trigger
 
-**AirSign Trigger** starts the workflow on session events: completed, created, declined, sent, started, updated, document viewed, recipient completed, signature applied. Activating the workflow registers its webhook URL with AirSign (`POST /api/v1/Integration/n8n/Subscribe`); deactivating removes it. AirSign must be able to reach the n8n instance over public HTTPS.
+**AirSign Trigger** starts the workflow on session events: completed, created, declined, sent, recipient completed, signature applied. Activating the workflow registers its webhook URL with AirSign (`POST /api/v1/Integration/n8n/Subscribe`); deactivating removes it. AirSign must be able to reach the n8n instance over public HTTPS.
+
+AirSign signs every event. The trigger checks the signature and answers 401 to anything that is unsigned, altered or more than 5 minutes old, so nobody else can start your workflow by posting to its URL. Keep the server's clock in sync. If you rotate this webhook's secret in AirSign, turn the workflow off and on again.
+
+## Example workflows
+
+Copy an example, paste it onto the n8n canvas, then choose your AirSign credential on each AirSign node.
+
+**Send a template for signing.** Set the template and the recipient, then run it. It creates a draft you can check in AirSign; turn *Send Immediately* on to email the invitation straight away.
+
+```json
+{
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "5f0c1f0e-6a55-4b0b-9a3e-2f1c7f0a1001",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "resource": "session",
+        "operation": "sendFromTemplate",
+        "templateId": "",
+        "recipients": { "recipient": [{ "name": "Jane Smith", "email": "jane@example.com", "signingOrder": 0 }] },
+        "sendImmediately": false,
+        "additionalOptions": { "sessionName": "Service agreement - Jane Smith" }
+      },
+      "id": "5f0c1f0e-6a55-4b0b-9a3e-2f1c7f0a1002",
+      "name": "Send From Template",
+      "type": "n8n-nodes-airsign.airSign",
+      "typeVersion": 1,
+      "position": [240, 0]
+    }
+  ],
+  "connections": {
+    "Start": { "main": [[{ "node": "Send From Template", "type": "main", "index": 0 }]] }
+  }
+}
+```
+
+**Collect the signed PDFs when everyone has signed.** Activate it, and each completed session returns its signed PDFs plus the certificate of completion. Add a Google Drive, email or other node after it to file them.
+
+```json
+{
+  "nodes": [
+    {
+      "parameters": { "events": ["session.completed"] },
+      "id": "5f0c1f0e-6a55-4b0b-9a3e-2f1c7f0a2001",
+      "name": "AirSign Trigger",
+      "type": "n8n-nodes-airsign.airSignTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "webhookId": "5f0c1f0e-6a55-4b0b-9a3e-2f1c7f0a2002"
+    },
+    {
+      "parameters": {
+        "resource": "session",
+        "operation": "downloadSignedPdf",
+        "sessionId": "={{ $json.sessionId }}",
+        "additionalOptions": { "includeCertificate": true }
+      },
+      "id": "5f0c1f0e-6a55-4b0b-9a3e-2f1c7f0a2003",
+      "name": "Download Signed PDF",
+      "type": "n8n-nodes-airsign.airSign",
+      "typeVersion": 1,
+      "position": [240, 0]
+    }
+  ],
+  "connections": {
+    "AirSign Trigger": { "main": [[{ "node": "Download Signed PDF", "type": "main", "index": 0 }]] }
+  }
+}
+```
 
 ## Compatibility
 
